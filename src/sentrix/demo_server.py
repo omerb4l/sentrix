@@ -12,7 +12,7 @@ INDEX = """<!doctype html>
 <html><head><title>Acme Intranet</title></head>
 <body>
 <h1>Acme Intranet</h1>
-<p><a href="/search?q=hello">Search</a> · <a href="/item?id=1">Item 1</a> · <a href="/admin">Admin</a></p>
+<p><a href="/search?q=hello">Search</a> · <a href="/search?q=news">News</a> · <a href="/item?id=1">Item 1</a> · <a href="/admin">Admin</a></p>
 </body></html>
 """
 

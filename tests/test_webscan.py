@@ -63,3 +63,9 @@ def test_unreachable():
 def test_root_scan_follows_links_to_probe(base):
     ks = keys(scan_web(base))
     assert "web.xss_reflected" in ks and "web.sqli_error" in ks
+
+
+def test_same_param_on_same_page_reported_once(base):
+    xss = [f for f in scan_web(base) if f.key == "web.xss_reflected"]
+    assert len(xss) == 1
+    assert xss[0].params["param"] == "q"

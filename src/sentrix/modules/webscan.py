@@ -120,14 +120,25 @@ def _linked_param_urls(page_url: str, html: str) -> list[str]:
     """Same-origin links on the page that carry query parameters (probe candidates)."""
     origin = urlparse(page_url).netloc
     out: list[str] = []
+    seen: set[tuple[str, frozenset[str]]] = {_endpoint(page_url)}
     for href in HREF_RE.findall(html):
         link = urljoin(page_url, href)
         parts = urlparse(link)
-        if parts.netloc == origin and parts.query and link not in out:
-            out.append(link)
+        if parts.netloc != origin or not parts.query:
+            continue
+        endpoint = _endpoint(link)
+        if endpoint in seen:  # same page + same parameter names: probing again finds the same issue
+            continue
+        seen.add(endpoint)
+        out.append(link)
         if len(out) >= MAX_LINKED_PROBES:
             break
     return out
+
+
+def _endpoint(url: str) -> tuple[str, frozenset[str]]:
+    parts = urlparse(url)
+    return parts.path, frozenset(k for k, _ in parse_qsl(parts.query, keep_blank_values=True))
 
 
 def scan_web(url: str, probe: bool = True, timeout: float = 5) -> list[Finding]:
