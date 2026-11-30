@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -52,6 +53,7 @@ class SentrixApp(App):
     TITLE = "sentrix"
     BINDINGS = [
         Binding("ctrl+q", "quit", show=False, priority=True),
+        Binding("ctrl+c", "quit", show=False, priority=True),
         Binding("q", "quit", show=False),
         Binding("ctrl+s", "save", show=False, priority=True),
         Binding("f2", "toggle_lang", show=False, priority=True),
@@ -67,6 +69,7 @@ class SentrixApp(App):
         self.demo_server = None
         self.demo_url = ""
         self.pw_report = None
+        self.stop = threading.Event()
 
     # ---------- layout ----------
 
@@ -330,6 +333,26 @@ class SentrixApp(App):
 
     # ---------- actions ----------
 
+    def _start(self, panel: str, job) -> None:
+        """Run `job` in a thread; any unexpected error is shown in the panel instead of killing the app."""
+
+        def guarded() -> None:
+            try:
+                job()
+            except Exception as exc:  # noqa: BLE001 - last line of defence for the UI
+                self.call_from_thread(self._worker_failed, panel, exc)
+
+        self.run_worker(guarded, thread=True, group=panel, exclusive=True)
+
+    def _worker_failed(self, panel: str, exc: Exception) -> None:
+        if panel == "scan":
+            self.query_one("#scan-progress", ProgressBar).display = False
+        self.notes[panel] = []
+        self._set_busy(panel, False)
+        for btn in self.query_one(f"#{panel}").query(Button):
+            btn.disabled = False
+        self._set_error(panel, "err.unexpected", str(exc) or type(exc).__name__)
+
     @on(Button.Pressed, "#scan-run")
     @on(Input.Submitted, "#scan-target, #scan-ports")
     def run_scan(self) -> None:
@@ -354,7 +377,7 @@ class SentrixApp(App):
         bar = self.query_one("#scan-progress", ProgressBar)
         bar.update(total=len(targets) * len(ports), progress=0)
         bar.display = True
-        self.run_worker(lambda: self._scan_worker(targets, ports, scan_type), thread=True, group="scan", exclusive=True)
+        self._start("scan", lambda: self._scan_worker(targets, ports, scan_type))
 
     def _scan_worker(self, targets: list[str], ports: list[int], scan_type: str) -> None:
         from sentrix.modules.netscan import scan
@@ -368,7 +391,7 @@ class SentrixApp(App):
                 last[0] = now
                 self.call_from_thread(bar.update, progress=done, total=total)
 
-        result = scan(targets, ports, scan_type, progress=progress)
+        result = scan(targets, ports, scan_type, progress=progress, stop=self.stop)
         notes = [(w, {}) for w in result.warnings]
         self.call_from_thread(setattr, bar, "display", False)
         self.call_from_thread(self._show, "scan", result.findings, notes)
@@ -388,7 +411,7 @@ class SentrixApp(App):
         probe = self.query_one("#web-probe", Switch).value
         self._set_error("web", None)
         self._set_busy("web", True)
-        self.run_worker(lambda: self._web_worker(url, probe), thread=True, group="web", exclusive=True)
+        self._start("web", lambda: self._web_worker(url, probe))
 
     def _web_worker(self, url: str, probe: bool) -> None:
         from sentrix.modules.webscan import scan_web
@@ -431,7 +454,7 @@ class SentrixApp(App):
         self._set_error("password", None)
         for btn in self.query_one("#password").query(Button):
             btn.disabled = True
-        self.run_worker(lambda: self._breach_worker(pw), thread=True, group="password", exclusive=True)
+        self._start("password", lambda: self._breach_worker(pw))
 
     def _breach_worker(self, pw: str) -> None:
         from sentrix.modules.password import analyze_password, check_breach
@@ -465,7 +488,7 @@ class SentrixApp(App):
             return self._set_error("logs", "err.file_not_found", raw)
         self._set_error("logs", None)
         self._set_busy("logs", True)
-        self.run_worker(lambda: self._logs_worker(path), thread=True, group="logs", exclusive=True)
+        self._start("logs", lambda: self._logs_worker(path))
 
     def _logs_worker(self, path: Path) -> None:
         from sentrix.modules.logs import analyze_log
@@ -508,6 +531,7 @@ class SentrixApp(App):
         self.notify(t("common.saved", self.lang, path=str(path)))
 
     def on_unmount(self) -> None:
+        self.stop.set()
         if self.demo_server:
             self.demo_server.shutdown()
             self.demo_server.server_close()

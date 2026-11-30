@@ -73,7 +73,10 @@ def print_findings(findings: list[Finding], json_path: Optional[Path] = None) ->
         console.print()
         console.print(t("common.summary", LANG, count=len(findings), high=high))
     if json_path:
-        json_path.write_text(findings_to_json(findings, LANG))
+        try:
+            json_path.write_text(findings_to_json(findings, LANG))
+        except OSError as e:
+            _fail("err.cannot_write", f"{json_path} ({e.strerror or e})")
         console.print(t("common.saved", LANG, path=str(json_path)))
 
 
@@ -103,7 +106,7 @@ def scan(
     from sentrix.modules.netscan import scan as run_scan
 
     if scan_type not in ("auto", "syn", "connect", "udp"):
-        _fail("err.invalid_target", scan_type)
+        _fail("err.invalid_scan_type", scan_type)
     try:
         targets = parse_targets(target)
     except TargetError as e:
@@ -116,9 +119,13 @@ def scan(
     _authorized()
     with Progress(TextColumn("{task.description}"), BarColumn(), TaskProgressColumn(), console=console, transient=True) as bar:
         task = bar.add_task("scanning", total=len(targets) * len(port_list))
-        result = run_scan(
-            targets, port_list, scan_type, timeout=timeout, progress=lambda d, n: bar.update(task, completed=d, total=n)
-        )
+        try:
+            result = run_scan(
+                targets, port_list, scan_type, timeout=timeout, progress=lambda d, n: bar.update(task, completed=d, total=n)
+            )
+        except KeyboardInterrupt:
+            console.print("interrupted")
+            raise typer.Exit(130)
     for w in result.warnings:
         _warn(t(w, LANG))
     console.print(f"[#7d8590]{result.scan_type} scan · {len(targets)} host(s) · {len(port_list)} port(s)[/]")
@@ -183,7 +190,10 @@ def logs(
     path = sample_log_path() if file == "sample" else Path(file).expanduser()
     if not path.is_file():
         _fail("err.file_not_found", file)
-    findings, skipped = analyze_log(path, fmt)
+    try:
+        findings, skipped = analyze_log(path, fmt)
+    except OSError as e:
+        _fail("err.cannot_read", f"{file} ({e.strerror or e})")
     console.print(f"[#7d8590]{escape(str(path))}[/]")
     if skipped:
         _warn(t("logs.skipped", LANG, n=skipped))

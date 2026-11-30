@@ -7,7 +7,7 @@ import re
 import uuid
 from functools import lru_cache
 from importlib import resources
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 import requests
 
@@ -28,6 +28,8 @@ SQL_ERRORS = re.compile(
     re.IGNORECASE,
 )
 USER_AGENT = "sentrix/0.1 (+security self-assessment)"
+HREF_RE = re.compile(r"""href\s*=\s*["']([^"'#]+)["']""", re.IGNORECASE)
+MAX_LINKED_PROBES = 5
 
 
 def normalize_url(raw: str) -> str:
@@ -114,6 +116,20 @@ def _probe_findings(session: requests.Session, url: str, baseline: str, timeout:
     return out
 
 
+def _linked_param_urls(page_url: str, html: str) -> list[str]:
+    """Same-origin links on the page that carry query parameters (probe candidates)."""
+    origin = urlparse(page_url).netloc
+    out: list[str] = []
+    for href in HREF_RE.findall(html):
+        link = urljoin(page_url, href)
+        parts = urlparse(link)
+        if parts.netloc == origin and parts.query and link not in out:
+            out.append(link)
+        if len(out) >= MAX_LINKED_PROBES:
+            break
+    return out
+
+
 def scan_web(url: str, probe: bool = True, timeout: float = 5) -> list[Finding]:
     url = normalize_url(url)
     session = requests.Session()
@@ -141,4 +157,12 @@ def scan_web(url: str, probe: bool = True, timeout: float = 5) -> list[Finding]:
     findings += _path_findings(session, base, timeout)
     if probe:
         findings += _probe_findings(session, url, resp.text, timeout)
+        for link in _linked_param_urls(resp.url, resp.text):
+            if link == url:
+                continue
+            try:
+                baseline = _get(session, link, timeout).text
+            except requests.RequestException:
+                continue
+            findings += _probe_findings(session, link, baseline, timeout)
     return sort_findings(findings)

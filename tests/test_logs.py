@@ -93,3 +93,16 @@ def test_night_activity():
     base = datetime(2026, 11, 29, 2, 0).timestamp()  # 02:00 local time
     conns = [Conn(base + i * 37.3 + (i % 7) * 11, "10.9.9.9", f"1.1.1.{i % 9}", 443, 100) for i in range(40)]
     assert by_key(detect_anomalies(conns), "log.night")
+
+
+def test_non_finite_and_huge_timestamps_are_skipped(tmp_path):
+    p = tmp_path / "bad.csv"
+    p.write_text(
+        "timestamp,src_ip,dst_ip,dst_port,bytes\n"
+        "nan,1.1.1.1,2.2.2.2,80,10\n"
+        "1e20,1.1.1.1,2.2.2.2,80,10\n"
+        "inf,1.1.1.1,2.2.2.2,80,10\n"
+        "1764374400,1.1.1.1,2.2.2.2,80,10\n"
+    )
+    findings, skipped = analyze_log(p)
+    assert skipped == 3

@@ -58,3 +58,8 @@ def test_normalize_url():
 def test_unreachable():
     fs = scan_web("http://127.0.0.1:1", timeout=1)
     assert keys(fs) == ["web.unreachable"]
+
+
+def test_root_scan_follows_links_to_probe(base):
+    ks = keys(scan_web(base))
+    assert "web.xss_reflected" in ks and "web.sqli_error" in ks

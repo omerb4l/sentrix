@@ -61,3 +61,26 @@ def test_json_export(tmp_path):
     assert r.exit_code == 0
     data = json.loads(out.read_text())
     assert data[0]["severity"] == "critical"
+
+
+def test_logs_unreadable_file(tmp_path):
+    p = tmp_path / "locked.csv"
+    p.write_text("timestamp,src_ip,dst_ip,dst_port,bytes\n")
+    p.chmod(0)
+    try:
+        r = runner.invoke(app, ["logs", str(p)])
+    finally:
+        p.chmod(0o600)
+    assert r.exit_code == 2
+    assert "Traceback" not in r.output and r.exception is None or isinstance(r.exception, SystemExit)
+
+
+def test_json_to_bad_path():
+    r = runner.invoke(app, ["logs", "sample", "--json", "/nonexistent/dir/x.json"])
+    assert r.exit_code == 2
+    assert isinstance(r.exception, SystemExit)
+
+
+def test_invalid_scan_type_message():
+    r = runner.invoke(app, ["scan", "127.0.0.1", "--type", "foo"])
+    assert r.exit_code == 2 and "Invalid target" not in r.output

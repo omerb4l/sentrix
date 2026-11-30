@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
-  "textual>=0.80",
+  "textual>=8,<9",
   "typer>=0.12",
   "rich>=13",
   "scapy>=2.5",

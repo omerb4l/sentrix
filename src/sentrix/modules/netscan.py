@@ -7,8 +7,9 @@ import ipaddress
 import os
 import re
 import socket
+import threading
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 
 from sentrix.report import Finding, Severity, sort_findings
@@ -121,18 +122,43 @@ def _connect_one(host: str, port: int, timeout: float) -> tuple[bool, str]:
         return False, ""
 
 
-def _connect_scan(targets, ports, timeout, threads, progress) -> list[Finding]:
-    jobs = [(h, p) for h in targets for p in ports]
+def _connect_scan(targets, ports, timeout, threads, progress, stop: threading.Event | None) -> list[Finding]:
+    """Sliding-window scan: at most threads*4 jobs are queued at once, and a set
+    stop event (Ctrl+C, app closed) ends the scan without draining the queue."""
+    total = len(targets) * len(ports)
+    jobs = ((h, p) for h in targets for p in ports)
+    window = max(1, threads) * 4
+    pending: dict[Future, tuple[str, int]] = {}
     found: list[Finding] = []
-    with ThreadPoolExecutor(max_workers=max(1, min(threads, len(jobs)))) as pool:
-        futures = {pool.submit(_connect_one, h, p, timeout): (h, p) for h, p in jobs}
-        for done, fut in enumerate(as_completed(futures), 1):
-            ok, banner = fut.result()
-            if ok:
-                h, p = futures[fut]
-                found.append(_finding(h, p, "tcp", banner))
-            if progress:
-                progress(done, len(jobs))
+    done = 0
+    pool = ThreadPoolExecutor(max_workers=max(1, min(threads, total)))
+
+    def stopped() -> bool:
+        return stop is not None and stop.is_set()
+
+    def fill() -> None:
+        while len(pending) < window and not stopped():
+            try:
+                h, p = next(jobs)
+            except StopIteration:
+                return
+            pending[pool.submit(_connect_one, h, p, timeout)] = (h, p)
+
+    try:
+        fill()
+        while pending and not stopped():
+            finished, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for fut in finished:
+                h, p = pending.pop(fut)
+                ok, banner = fut.result()
+                if ok:
+                    found.append(_finding(h, p, "tcp", banner))
+                done += 1
+                if progress:
+                    progress(done, total)
+            fill()
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     return found
 
 
@@ -168,6 +194,7 @@ def scan(
     timeout: float = 0.5,
     threads: int = 200,
     progress: Progress | None = None,
+    stop: threading.Event | None = None,
 ) -> ScanResult:
     warnings: list[str] = []
     if scan_type == "auto":
@@ -182,7 +209,11 @@ def scan(
         except Exception:  # raw sockets can fail (no BPF access, loopback quirks): degrade, don't crash
             warnings.append("scan.raw_failed")
             scan_type = "connect"
+        else:
+            if scan_type == "syn" and not findings and any(ipaddress.ip_address(t).is_loopback for t in targets):
+                warnings.append("scan.raw_no_answer")
+                scan_type = "connect"
     if scan_type == "connect":
-        findings = _connect_scan(targets, ports, timeout, threads, progress)
+        findings = _connect_scan(targets, ports, timeout, threads, progress, stop)
     findings.sort(key=lambda f: (f.target, f.params["port"]))
     return ScanResult(sort_findings(findings), scan_type, warnings)

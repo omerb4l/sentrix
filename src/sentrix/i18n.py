@@ -49,6 +49,11 @@ EN: dict[str, str] = {
     "err.invalid_url": "Invalid URL: {value}",
     "err.file_not_found": "File not found: {value}",
     "err.empty": "This field is required.",
+    "err.cannot_read": "Cannot read file: {value}",
+    "err.cannot_write": "Cannot write file: {value}",
+    "err.invalid_scan_type": "Unknown scan type: {value} (use auto, syn, connect or udp)",
+    "err.unexpected": "Something went wrong: {value}",
+    "scan.raw_no_answer": "No replies to raw packets on loopback. Re-ran with TCP connect.",
     # scan
     "scan.target": "Target",
     "scan.target_hint": "IP, hostname or network, e.g. 192.168.1.0/28",
@@ -175,6 +180,11 @@ TR: dict[str, str] = {
     "err.invalid_url": "Geçersiz adres: {value}",
     "err.file_not_found": "Dosya bulunamadı: {value}",
     "err.empty": "Bu alan zorunlu.",
+    "err.cannot_read": "Dosya okunamadı: {value}",
+    "err.cannot_write": "Dosya yazılamadı: {value}",
+    "err.invalid_scan_type": "Bilinmeyen tarama türü: {value} (auto, syn, connect veya udp)",
+    "err.unexpected": "Beklenmeyen bir hata oluştu: {value}",
+    "scan.raw_no_answer": "Loopback'te ham paketlere yanıt gelmedi. TCP connect ile yeniden tarandı.",
     "scan.target": "Hedef",
     "scan.target_hint": "IP, alan adı veya ağ, ör. 192.168.1.0/28",
     "scan.ports": "Portlar",
@@ -289,7 +299,7 @@ def _config_path() -> Path:
 def load_lang() -> str:
     try:
         lang = json.loads(_config_path().read_text()).get("lang", "en")
-    except (OSError, ValueError):
+    except (OSError, ValueError, AttributeError):
         return "en"
     return lang if lang in LANGS else "en"
 

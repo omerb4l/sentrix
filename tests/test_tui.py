@@ -78,3 +78,37 @@ async def test_small_terminal_does_not_crash():
         for panel in ("scan", "web", "password", "logs", "demo"):
             app.show_panel(panel)
             await pilot.pause()
+
+
+async def test_worker_error_does_not_kill_app(monkeypatch):
+    import sentrix.modules.logs as logs_mod
+
+    def boom(*a, **k):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(logs_mod, "analyze_log", boom)
+    app = SentrixApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        app.show_panel("logs")
+        await pilot.pause()
+        await pilot.click("#logs-sample")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert app.is_running
+        err = app.query_one("#logs-error")
+        assert err.display and "denied" in str(err.render())
+        assert not app.query_one("#logs-run").disabled
+
+
+async def test_ctrl_c_quits():
+    app = SentrixApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.press("ctrl+c")
+        await pilot.pause()
+    assert app.return_code == 0 or app.return_code is None
+    assert not app.is_running
+
+
+def test_bad_config_json(tmp_path, monkeypatch):
+    (tmp_path / "config.json").write_text("[]")
+    assert i18n.load_lang() == "en"

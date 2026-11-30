@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import statistics
 from collections import defaultdict
 from dataclasses import dataclass
@@ -39,9 +40,16 @@ def sample_log_path() -> Path:
 def _parse_ts(raw: str) -> float:
     raw = raw.strip()
     try:
-        return float(raw)
+        ts = float(raw)
     except ValueError:
-        return datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+        ts = datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+    if not math.isfinite(ts):
+        raise ValueError(raw)
+    try:
+        datetime.fromtimestamp(ts)
+    except (OverflowError, OSError, ValueError):
+        raise ValueError(raw) from None
+    return ts
 
 
 def _parse_csv(lines: list[str]) -> tuple[list[Conn], int]:
@@ -78,7 +86,7 @@ def _parse_zeek(lines: list[str]) -> tuple[list[Conn], int]:
             size = row.get("orig_bytes", "-")
             conns.append(
                 Conn(
-                    float(row["ts"]),
+                    _parse_ts(row["ts"]),
                     row["id.orig_h"],
                     row["id.resp_h"],
                     int(row["id.resp_p"]),

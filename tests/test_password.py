@@ -63,3 +63,9 @@ def test_format_duration():
     assert format_duration(0.001, "en") == "instantly"
     assert "minutes" in format_duration(600, "en")
     assert format_duration(1e20, "tr") == "yüzyıllar"
+
+
+def test_turkish_letters_count_toward_entropy():
+    r = analyze_password("çğüşöıÇĞÜŞÖİçğüş")
+    assert r.entropy_bits > 60
+    assert r.score >= 2

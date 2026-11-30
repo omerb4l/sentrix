@@ -38,14 +38,16 @@ def _common() -> frozenset[str]:
 
 def _pool(pw: str) -> int:
     pool = 0
-    if any(c in string.ascii_lowercase for c in pw):
+    if any(c.islower() for c in pw):
         pool += 26
-    if any(c in string.ascii_uppercase for c in pw):
+    if any(c.isupper() for c in pw):
         pool += 26
     if any(c in string.digits for c in pw):
         pool += 10
     if any(not c.isalnum() for c in pw):
         pool += 33
+    if any(c.isalpha() and not c.isascii() for c in pw):
+        pool += 30  # letters outside ASCII (ç, ğ, ü, ş, ö, ı, …)
     return pool
 
 

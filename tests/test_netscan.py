@@ -83,3 +83,36 @@ def test_raw_scan_failure_falls_back(monkeypatch, listener):
     assert result.scan_type == "connect"
     assert "scan.raw_failed" in result.warnings
     assert len(result.findings) == 1
+
+
+def test_stop_event_cancels_and_submission_is_bounded(monkeypatch):
+    import threading
+    import time as _time
+
+    calls = []
+
+    def slow(host, port, timeout):
+        calls.append(port)
+        _time.sleep(0.05)
+        return False, ""
+
+    monkeypatch.setattr(netscan, "_connect_one", slow)
+    stop = threading.Event()
+
+    def progress(done, total):
+        if done >= 20:
+            stop.set()
+
+    t0 = _time.monotonic()
+    scan(["127.0.0.1"], list(range(1, 5001)), "connect", threads=10, progress=progress, stop=stop)
+    assert _time.monotonic() - t0 < 3
+    assert len(calls) <= 20 + 10 * 4 + 10
+
+
+def test_raw_scan_no_answer_on_loopback_falls_back(monkeypatch, listener):
+    monkeypatch.setattr(netscan, "is_root", lambda: True)
+    monkeypatch.setattr(netscan, "_raw_scan", lambda *a, **k: [])
+    result = scan(["127.0.0.1"], [listener], scan_type="syn")
+    assert result.scan_type == "connect"
+    assert "scan.raw_no_answer" in result.warnings
+    assert len(result.findings) == 1
