@@ -90,3 +90,9 @@ def test_guess_os():
     assert "Ubuntu" in label and "TTL 64" in evidence
     assert "Windows" in guess_os([], ["Windows"])[0]
     assert guess_os([], []) is None
+
+
+def test_mariadb_is_not_reported_as_mysql():
+    sv = parse_banner("J 5.5.5-10.3.29-MariaDB-0ubuntu0.20.04.1 mysql_native_password")
+    assert sv.product == "MariaDB" and sv.version == "10.3.29"
+    assert sv.cpe == "cpe:2.3:a:mariadb:mariadb:10.3.29"

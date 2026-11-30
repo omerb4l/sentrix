@@ -21,6 +21,7 @@ _RULES: list[tuple[re.Pattern[str], str, str | None]] = [
     (re.compile(r"vsFTPd (\d+(?:\.\d+)+)", re.I), "vsftpd", "beasts:vsftpd"),
     (re.compile(r"ProFTPD (\d+(?:\.\d+)+)"), "ProFTPD", "proftpd:proftpd"),
     (re.compile(r"Exim (\d+(?:\.\d+)+)"), "Exim", "exim:exim"),
+    (re.compile(r"(?:5\.5\.5-)?(\d+\.\d+\.\d+)-MariaDB", re.I), "MariaDB", "mariadb:mariadb"),
     (re.compile(r"\b(\d+\.\d+\.\d+)(?:-[\w.]+)?\b.*mysql_native_password"), "MySQL", "oracle:mysql"),
 ]
 _GENERIC = re.compile(r"\b([A-Za-z][\w.-]*)/(\d+(?:\.\d+)+)")
@@ -49,7 +50,7 @@ class ServiceVersion:
         return f"{self.product} {self.version}"
 
 
-def _os_hint(text: str) -> str | None:
+def os_hint(text: str) -> str | None:
     for pattern, name in _OS_HINTS:
         if pattern.search(text):
             return name
@@ -60,7 +61,7 @@ def parse_banner(banner: str) -> ServiceVersion | None:
     text = "".join(c if c.isprintable() else " " for c in banner or "")
     if not text.strip():
         return None
-    hint = _os_hint(text)
+    hint = os_hint(text)
     for pattern, product, vendor_product in _RULES:
         m = pattern.search(text)
         if not m:

@@ -71,8 +71,10 @@ EN: dict[str, str] = {
     "scan.os_guess.title": "OS guess: {label}",
     "scan.os_guess.detail": "Evidence: {evidence}. This is an estimate; TTL values and banners can be changed.",
     "scan.vulnerable_version.title": "{product} has {count} known vulnerabilities (max CVSS {max})",
-    "scan.vulnerable_version.detail": "Port {port}/{proto}. Top: {top}. {kev_text}Risky: update to a supported version.",
+    "scan.vulnerable_version.detail": "Port {port}/{proto}. Top: {top}. {kev_text}{backport_text}Risky: update to a supported version.",
     "scan.kev_text": "Actively exploited in the wild: {kev}. ",
+    "scan.backport_text": "The banner shows a distribution package ({distro}); distributions often backport fixes without changing the version, so check the installed package version before acting. ",
+    "scan.kev_unavailable": "The CISA exploited-vulnerabilities list could not be loaded; 'actively exploited' marks may be missing.",
     "scan.vulns_unavailable": "Vulnerability lookup unavailable (no internet or the database did not answer). Scan results are still shown.",
     "scan.vulns_option": "Look up known vulnerabilities (needs internet)",
     "scan.vulns_running": "Looking up known vulnerabilities…",
@@ -209,8 +211,10 @@ TR: dict[str, str] = {
     "scan.os_guess.title": "İşletim sistemi tahmini: {label}",
     "scan.os_guess.detail": "Kanıt: {evidence}. Bu bir tahmindir; TTL ve banner bilgileri değiştirilebilir.",
     "scan.vulnerable_version.title": "{product} sürümünde {count} bilinen açık (en yüksek CVSS {max})",
-    "scan.vulnerable_version.detail": "Port {port}/{proto}. Öne çıkanlar: {top}. {kev_text}Riskli: desteklenen bir sürüme güncelleyin.",
+    "scan.vulnerable_version.detail": "Port {port}/{proto}. Öne çıkanlar: {top}. {kev_text}{backport_text}Riskli: desteklenen bir sürüme güncelleyin.",
     "scan.kev_text": "Gerçek saldırılarda aktif olarak kullanılıyor: {kev}. ",
+    "scan.backport_text": "Banner bir {distro} paketi gösteriyor; dağıtımlar yamaları sürüm numarasını değiştirmeden ekleyebilir, işlem yapmadan önce kurulu paket sürümünü kontrol edin. ",
+    "scan.kev_unavailable": "CISA aktif istismar listesi yüklenemedi; 'aktif olarak kullanılıyor' işaretleri eksik olabilir.",
     "scan.vulns_unavailable": "Zafiyet sorgusu yapılamadı (internet yok veya veritabanı yanıt vermedi). Tarama sonuçları yine de gösteriliyor.",
     "scan.vulns_option": "Bilinen zafiyetleri ara (internet gerekir)",
     "scan.vulns_running": "Bilinen zafiyetler aranıyor…",
@@ -306,6 +310,8 @@ def render(f: Finding, lang: str = "en") -> tuple[str, str]:
     params = dict(f.params)
     if f.key == "scan.vulnerable_version":
         params["kev_text"] = t("scan.kev_text", lang, kev=params["kev"]) + " " if params.get("kev") else ""
+        distro = params.get("distro")
+        params["backport_text"] = t("scan.backport_text", lang, distro=distro) + " " if params.get("backport") else ""
     return t(f"{f.key}.title", lang, **params), t(f"{f.key}.detail", lang, **params)
 
 

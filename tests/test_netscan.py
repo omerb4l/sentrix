@@ -251,3 +251,61 @@ def test_vulns_off_never_fetches(ssh_server, tmp_path):
 def test_no_hints_no_os_guess(listener):
     r = scan(["127.0.0.1"], [listener], "connect")
     assert not [f for f in r.findings if f.key == "scan.os_guess"]
+
+
+MYSQL_GREETING = b"J\x00\x00\x00\n5.7.33-log\x00\x08\x00\x00\x00" + b"x" * 70 + b"\x00mysql_native_password\x00"
+
+
+def test_long_mysql_greeting_gets_version():
+    srv = _banner_server(MYSQL_GREETING)
+    try:
+        r = scan(["127.0.0.1"], [srv.getsockname()[1]], "connect")
+        port = [f for f in r.findings if f.params.get("port") == srv.getsockname()[1]][0]
+        assert port.params["version"] == " · MySQL 5.7.33"
+        assert len(port.params["banner"]) <= len("Banner: ") + 60
+    finally:
+        srv.close()
+
+
+def test_offline_still_uses_cached_results(tmp_path):
+    a = _banner_server(b"SSH-2.0-dropbear_2019.78\r\n")
+    b = _banner_server(UBUNTU_SSH)
+    try:
+        VulnDB(fetch=_Fetch(), cache_dir=tmp_path, sleep=lambda s: None).lookup("cpe:2.3:a:openbsd:openssh:6.6.1:p1")
+        r = scan(
+            ["127.0.0.1"],
+            [a.getsockname()[1], b.getsockname()[1]],
+            "connect",
+            vulns=True,
+            vulndb=VulnDB(fetch=_Fetch(fail=True), cache_dir=tmp_path, sleep=lambda s: None),
+        )
+        assert "scan.vulns_unavailable" in r.warnings
+        assert [f.params["port"] for f in r.findings if f.key == "scan.vulnerable_version"] == [b.getsockname()[1]]
+    finally:
+        a.close()
+        b.close()
+
+
+def test_reply_ttl_only_from_target_tcp():
+    sc = pytest.importorskip("scapy.all")
+    assert netscan._reply_ttl("10.0.0.5", sc.IP(src="10.0.0.5", ttl=63) / sc.TCP(flags="SA")) == 63
+    assert netscan._reply_ttl("10.0.0.5", sc.IP(src="10.0.0.254", ttl=255) / sc.ICMP()) is None
+    assert netscan._reply_ttl("10.0.0.5", sc.IP(src="10.0.0.254", ttl=255) / sc.TCP(flags="RA")) is None
+
+
+def test_banner_pass_is_capped_and_stoppable(monkeypatch):
+    import threading as _t
+
+    from sentrix.report import Finding as _F
+    from sentrix.report import Severity as _S
+
+    calls = []
+    monkeypatch.setattr(netscan, "grab_banner", lambda h, p, timeout=1.0: calls.append(p) or "")
+    fs = [_F(_S.INFO, "scan.port_open", "10.0.0.1", {"port": p, "proto": "tcp", "raw_banner": "", "banner": "", "version": ""}) for p in range(1, 501)]
+    netscan._enrich(fs, {}, [], False, None, None)
+    assert len(calls) <= netscan.MAX_BANNER_GRABS
+    calls.clear()
+    stop = _t.Event()
+    stop.set()
+    netscan._enrich(fs, {}, [], False, None, stop)
+    assert calls == []

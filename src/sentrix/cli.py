@@ -117,6 +117,9 @@ def scan(
     except ValueError:
         _fail("err.invalid_ports", ports)
 
+    import threading
+
+    stop = threading.Event()
     _authorized()
     with Progress(TextColumn("{task.description}"), BarColumn(), TaskProgressColumn(), console=console, transient=True) as bar:
         task = bar.add_task("scanning", total=len(targets) * len(port_list))
@@ -130,8 +133,10 @@ def scan(
                     task, completed=d, total=n, description=t("scan.vulns_running", LANG) if vulns and d == n else "scanning"
                 ),
                 vulns=vulns,
+                stop=stop,
             )
         except KeyboardInterrupt:
+            stop.set()
             console.print("interrupted")
             raise typer.Exit(130)
     for w in result.warnings:

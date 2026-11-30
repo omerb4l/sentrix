@@ -13,9 +13,10 @@ from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 
-from sentrix.modules.fingerprint import ServiceVersion, grab_banner, guess_os, parse_banner
+from sentrix.modules.fingerprint import ServiceVersion, grab_banner, guess_os, os_hint, parse_banner
 from sentrix.report import Finding, Severity, sort_findings
 
+MAX_BANNER_GRABS = 100  # extra banner reads after a scan; protects accept-all firewalls and huge scans
 RISKY_PORTS = {21, 23, 445, 3389, 6379, 27017, 5900, 1433, 3306, 9200}
 MAX_HOSTS_PREFIX = 24
 HOSTNAME_RE = re.compile(r"^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
@@ -98,7 +99,7 @@ def _finding(host: str, port: int, proto: str, banner: str) -> Finding:
         "port": port,
         "proto": proto,
         "service": _service(port, proto),
-        "banner": f"Banner: {banner}" if banner else "",
+        "banner": f"Banner: {banner[:60]}" if banner else "",
         "raw_banner": banner,
         "version": "",
     }
@@ -110,7 +111,7 @@ def _finding(host: str, port: int, proto: str, banner: str) -> Finding:
 def _clean_banner(data: bytes) -> str:
     text = data.decode("utf-8", "replace")
     text = "".join(c if c.isprintable() else " " for c in text)
-    return " ".join(text.split())[:60]
+    return " ".join(text.split())[:256]
 
 
 def _connect_one(host: str, port: int, timeout: float) -> tuple[bool, str]:
@@ -118,7 +119,7 @@ def _connect_one(host: str, port: int, timeout: float) -> tuple[bool, str]:
         with socket.create_connection((host, port), timeout=timeout) as s:
             s.settimeout(0.5)
             try:
-                banner = _clean_banner(s.recv(128))
+                banner = _clean_banner(s.recv(256))
             except OSError:
                 banner = ""
             return True, banner
@@ -201,6 +202,15 @@ def patch_scapy_bpf() -> None:
     cls._sentrix_iterative = True
 
 
+def _reply_ttl(host: str, recv) -> int | None:
+    """TTL of a TCP reply that really came from the target (not an ICMP error from a router)."""
+    from scapy.all import IP, TCP
+
+    if recv.haslayer(IP) and recv.haslayer(TCP) and recv[IP].src == host:
+        return int(recv[IP].ttl)
+    return None
+
+
 def _raw_scan(targets, ports, timeout, scan_type, progress, ttls: dict[str, list[int]] | None = None) -> list[Finding]:
     from scapy.all import ICMP, IP, TCP, UDP, conf, send, sr  # slow import, root only
 
@@ -214,8 +224,9 @@ def _raw_scan(targets, ports, timeout, scan_type, progress, ttls: dict[str, list
         if scan_type == "syn":
             ans, _ = sr(IP(dst=host) / TCP(dport=ports, flags="S"), timeout=max(1.0, timeout * 4), retry=1)
             for sent, recv in ans:
-                if ttls is not None and recv.haslayer(IP):
-                    ttls.setdefault(host, []).append(int(recv[IP].ttl))
+                ttl = _reply_ttl(host, recv)
+                if ttls is not None and ttl is not None:
+                    ttls.setdefault(host, []).append(ttl)
                 if recv.haslayer(TCP) and (int(recv[TCP].flags) & 0x12) == 0x12:
                     found.append(_finding(host, sent[TCP].dport, "tcp", ""))
                     send(IP(dst=host) / TCP(dport=sent[TCP].dport, sport=sent[TCP].sport, flags="R"))
@@ -241,14 +252,25 @@ def _enrich(
     """Add product/version to open TCP ports, an OS guess per host and, when asked,
     known-vulnerability findings. Never raises because of the network."""
     tcp = [f for f in findings if f.params.get("proto") == "tcp"]
+    budget = [MAX_BANNER_GRABS]
+    lock = threading.Lock()
 
     def banner_for(f: Finding) -> str:
+        if f.params.get("raw_banner"):
+            return f.params["raw_banner"]
         if stop is not None and stop.is_set():
             return ""
-        return f.params.get("raw_banner") or grab_banner(f.target, f.params["port"], timeout=1.0)
+        with lock:
+            if budget[0] <= 0:
+                return ""
+            budget[0] -= 1
+        return grab_banner(f.target, f.params["port"], timeout=1.0)
 
-    with ThreadPoolExecutor(max_workers=max(1, min(20, len(tcp)))) as pool:
+    pool = ThreadPoolExecutor(max_workers=max(1, min(20, len(tcp))))
+    try:
         banners = list(pool.map(banner_for, tcp))
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
     versions: list[tuple[Finding, ServiceVersion]] = []
     hints: dict[str, list[str]] = {}
@@ -256,13 +278,14 @@ def _enrich(
         if banner and not f.params.get("raw_banner"):
             f.params["raw_banner"] = banner
             f.params["banner"] = f"Banner: {banner[:60]}"
+        hint = os_hint(banner) if banner else None
+        if hint:
+            hints.setdefault(f.target, []).append(hint)
         sv = parse_banner(banner)
         if sv is None:
             continue
         f.params["version"] = f" · {sv.label}"
         versions.append((f, sv))
-        if sv.os_hint:
-            hints.setdefault(f.target, []).append(sv.os_hint)
 
     extra: list[Finding] = []
     for host in sorted({f.target for f in findings} | set(ttls)):
@@ -274,19 +297,27 @@ def _enrich(
         from sentrix.modules.vulns import VulnDB, VulnLookupError, vuln_finding
 
         db = vulndb or VulnDB()
-        reports = {}
+        reports: dict = {}
+        offline = False
         for f, sv in versions:
             if sv.cpe is None or (stop is not None and stop.is_set()):
                 continue
             if sv.cpe not in reports:
-                try:
-                    reports[sv.cpe] = db.lookup(sv.cpe)
-                except VulnLookupError:
-                    warnings.append("scan.vulns_unavailable")
-                    break
-            vf = vuln_finding(f.target, f.params["port"], f.params["proto"], sv, reports[sv.cpe])
+                if offline:  # database unreachable: still show what is already cached
+                    reports[sv.cpe] = db.cached(sv.cpe)
+                else:
+                    try:
+                        reports[sv.cpe] = db.lookup(sv.cpe)
+                    except VulnLookupError:
+                        offline = True
+                        warnings.append("scan.vulns_unavailable")
+                        reports[sv.cpe] = db.cached(sv.cpe)
+            report = reports[sv.cpe]
+            vf = vuln_finding(f.target, f.params["port"], f.params["proto"], sv, report) if report else None
             if vf:
                 extra.append(vf)
+        if getattr(db, "kev_unavailable", False):
+            warnings.append("scan.kev_unavailable")
     return findings + extra
 
 

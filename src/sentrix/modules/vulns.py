@@ -80,16 +80,28 @@ class VulnDB:
         self.api_key = os.environ.get("NVD_API_KEY")
         self._last_nvd: float | None = None
         self._kev: set[str] | None = None
+        self.kev_unavailable = False
 
     # ---- cache ----
-    def _read(self, name: str, ttl: float) -> Any:
+    def _read(self, name: str, ttl: float | None) -> Any:
+        """Cached value, or None. ttl=None accepts stale entries."""
         try:
             data = json.loads((self.cache_dir / name).read_text())
-            if time.time() - float(data["ts"]) < ttl:
+            if ttl is None or time.time() - float(data["ts"]) < ttl:
                 return data["value"]
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass
         return None
+
+    @staticmethod
+    def _as_cves(value: Any) -> list[tuple[str, float]] | None:
+        try:
+            return [(str(c), float(s)) for c, s in value]
+        except (TypeError, ValueError):
+            return None
+
+    def _nvd_name(self, cpe: str) -> str:
+        return "nvd-" + hashlib.sha1(cpe.encode()).hexdigest() + ".json"
 
     def _write(self, name: str, value: Any) -> None:
         try:
@@ -114,15 +126,19 @@ class VulnDB:
                     cached = [v["cveID"] for v in data.get("vulnerabilities", []) if "cveID" in v]
                     self._write("kev.json", cached)
                 except VulnLookupError:
-                    cached = []  # KEV is an extra signal; NVD results still stand without it
+                    # KEV is an extra signal: fall back to an old copy, else carry on without it
+                    cached = self._read("kev.json", None)
+                    if cached is None:
+                        self.kev_unavailable = True
+                        cached = []
             self._kev = set(cached)
         return self._kev
 
     def _nvd(self, cpe: str) -> list[tuple[str, float]]:
-        name = "nvd-" + hashlib.sha1(cpe.encode()).hexdigest() + ".json"
-        cached = self._read(name, NVD_TTL)
+        name = self._nvd_name(cpe)
+        cached = self._as_cves(self._read(name, NVD_TTL))
         if cached is not None:
-            return [(c, float(s)) for c, s in cached]
+            return cached
         spacing = SPACING_WITH_KEY if self.api_key else SPACING_NO_KEY
         if self._last_nvd is not None:
             wait = spacing - (time.monotonic() - self._last_nvd)
@@ -141,16 +157,28 @@ class VulnDB:
         self._write(name, cves)
         return cves
 
+    def cached(self, cpe: str) -> VulnReport | None:
+        """Report from the cache only (any age), for when the database cannot be reached."""
+        cves = self._as_cves(self._read(self._nvd_name(cpe), None))
+        if cves is None:
+            return None
+        kev = self._read("kev.json", None) or []
+        return VulnReport(cpe, cves, [c for c, _ in cves if c in set(kev)])
+
     def lookup(self, cpe: str) -> VulnReport:
         cves = self._nvd(cpe)
         kev_ids = self._kev_ids() if cves else set()
         return VulnReport(cpe, cves, [c for c, _ in cves if c in kev_ids])
 
 
-def severity_for(report: VulnReport) -> Severity:
+def severity_for(report: VulnReport, backported: bool = False) -> Severity:
+    """backported: the banner names a distribution package, whose maintainers often
+    patch without changing the upstream version, so cap at high unless exploited."""
     top = report.max_score
-    if report.kev or top >= 9.0:
+    if report.kev:
         return Severity.CRITICAL
+    if top >= 9.0:
+        return Severity.HIGH if backported else Severity.CRITICAL
     if top >= 7.0:
         return Severity.HIGH
     if top >= 4.0:
@@ -162,8 +190,9 @@ def vuln_finding(target: str, port: int, proto: str, sv: ServiceVersion, report:
     if not report.cves:
         return None
     top = ", ".join(f"{c} ({s:g})" for c, s in report.cves[:3])
+    backported = bool(sv.os_hint and sv.os_hint != "Windows")
     return Finding(
-        severity_for(report),
+        severity_for(report, backported),
         "scan.vulnerable_version",
         target,
         {
@@ -174,5 +203,7 @@ def vuln_finding(target: str, port: int, proto: str, sv: ServiceVersion, report:
             "max": f"{report.max_score:g}",
             "top": top,
             "kev": ", ".join(report.kev),
+            "backport": backported,
+            "distro": sv.os_hint or "",
         },
     )

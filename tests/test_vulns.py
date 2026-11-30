@@ -105,3 +105,70 @@ def test_vuln_finding():
     assert f.params["product"] == "OpenSSH 6.6.1p1" and f.params["count"] == 2
     assert "CVE-A (9.8)" in f.params["top"] and f.params["kev"] == "CVE-A"
     assert vuln_finding("h", 22, "tcp", sv, VulnReport(CPE, [], [])) is None
+
+
+def test_stale_kev_used_when_offline(tmp_path, monkeypatch):
+    import time as _time
+
+    monkeypatch.delenv("NVD_API_KEY", raising=False)
+    VulnDB(fetch=Fetch(), cache_dir=tmp_path, sleep=lambda s: None).lookup(CPE)
+    kev = tmp_path / "kev.json"
+    data = json.loads(kev.read_text())
+    data["ts"] = _time.time() - 10 * 86400
+    kev.write_text(json.dumps(data))
+    for f in tmp_path.glob("nvd-*.json"):
+        f.unlink()
+    calls = {"n": 0}
+
+    def half_offline(url, params, headers=None):
+        calls["n"] += 1
+        if "known_exploited" in url:
+            raise requests.ConnectionError("offline")
+        return NVD
+
+    d = VulnDB(fetch=half_offline, cache_dir=tmp_path, sleep=lambda s: None)
+    assert d.lookup(CPE).kev == ["CVE-2016-1908"]
+
+
+def test_kev_unavailable_flag(tmp_path, monkeypatch):
+    monkeypatch.delenv("NVD_API_KEY", raising=False)
+
+    def kev_down(url, params, headers=None):
+        if "known_exploited" in url:
+            raise requests.ConnectionError("offline")
+        return NVD
+
+    d = VulnDB(fetch=kev_down, cache_dir=tmp_path, sleep=lambda s: None)
+    d.lookup(CPE)
+    assert d.kev_unavailable is True
+
+
+@pytest.mark.parametrize("value", [{"a": 1}, [["CVE-1", None]], "x"])
+def test_wrong_shape_cache_is_refetched(tmp_path, monkeypatch, value):
+    import hashlib
+    import time as _time
+
+    monkeypatch.delenv("NVD_API_KEY", raising=False)
+    name = "nvd-" + hashlib.sha1(CPE.encode()).hexdigest() + ".json"
+    (tmp_path / name).write_text(json.dumps({"ts": _time.time(), "value": value}))
+    fetch = Fetch()
+    assert VulnDB(fetch=fetch, cache_dir=tmp_path, sleep=lambda s: None).lookup(CPE).max_score == 9.8
+
+
+def test_cached_only_lookup(tmp_path, monkeypatch):
+    monkeypatch.delenv("NVD_API_KEY", raising=False)
+    VulnDB(fetch=Fetch(), cache_dir=tmp_path, sleep=lambda s: None).lookup(CPE)
+    d = VulnDB(fetch=Fetch(fail=True), cache_dir=tmp_path, sleep=lambda s: None)
+    assert d.cached(CPE).max_score == 9.8
+    assert d.cached("cpe:2.3:a:f5:nginx:1.0.0") is None
+
+
+def test_distro_banner_caps_severity_and_adds_caveat():
+    from sentrix.i18n import render
+
+    sv = ServiceVersion("OpenSSH", "8.9p1", "cpe:2.3:a:openbsd:openssh:8.9:p1", "Ubuntu")
+    f = vuln_finding("h", 22, "tcp", sv, VulnReport("c", [("CVE-A", 9.8)], []))
+    assert f.severity.value == "high"
+    assert "backport" in render(f, "en")[1].lower()
+    f2 = vuln_finding("h", 22, "tcp", sv, VulnReport("c", [("CVE-A", 9.8)], ["CVE-A"]))
+    assert f2.severity.value == "critical"
