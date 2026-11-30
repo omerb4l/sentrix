@@ -1,0 +1,10 @@
+{
+ "vulnerabilities": [
+  {
+   "cveID": "CVE-2016-1908"
+  },
+  {
+   "cveID": "CVE-2099-0001"
+  }
+ ]
+}
