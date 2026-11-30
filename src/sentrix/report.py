@@ -33,7 +33,9 @@ def sort_findings(fs: list[Finding]) -> list[Finding]:
 
 
 def _render(f: Finding, lang: str) -> tuple[str, str]:
-    return f.key, ""
+    from sentrix.i18n import render
+
+    return render(f, lang)
 
 
 def findings_to_json(fs: list[Finding], lang: str = "en") -> str:
