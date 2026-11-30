@@ -116,3 +116,30 @@ def test_raw_scan_no_answer_on_loopback_falls_back(monkeypatch, listener):
     assert result.scan_type == "connect"
     assert "scan.raw_no_answer" in result.warnings
     assert len(result.findings) == 1
+
+
+def _bpf_buffer(frames: int) -> bytes:
+    """Build a BPF read buffer holding `frames` tiny loopback frames, as macOS returns during a big SYN scan."""
+    bpf = pytest.importorskip("scapy.arch.bpf.supersocket")
+    payload = b"\x02\x00\x00\x00" + b"E" * 40  # loopback header + 40-byte IPv4/TCP
+    out = b""
+    for i in range(frames):
+        hdr = bpf.bpf_hdr()
+        hdr.bh_caplen = hdr.bh_datalen = len(payload)
+        hdr.bh_hdrlen = bpf._bpf_hdr_len
+        chunk = bytes(hdr) + payload
+        end = bpf.L2bpfListenSocket.bpf_align(hdr.bh_hdrlen, hdr.bh_caplen)
+        out += chunk + b"\x00" * (end - len(chunk))
+    return out
+
+
+def test_bpf_extract_frames_handles_thousands_of_frames():
+    bpf = pytest.importorskip("scapy.arch.bpf.supersocket")
+    netscan.patch_scapy_bpf()
+    sock = bpf.L2bpfListenSocket.__new__(bpf.L2bpfListenSocket)
+    sock.received_frames = []
+    sock.guessed_cls = None
+    sock.closed, sock.bpf_fd = True, -1
+    sock.extract_frames(_bpf_buffer(5000))
+    assert len(sock.received_frames) == 5000
+    assert sock.received_frames[-1][1].startswith(b"\x02\x00\x00\x00E")

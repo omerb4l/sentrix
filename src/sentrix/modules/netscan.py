@@ -4,6 +4,7 @@ scans use raw packets (Scapy) and need root."""
 from __future__ import annotations
 
 import ipaddress
+import logging
 import os
 import re
 import socket
@@ -162,9 +163,46 @@ def _connect_scan(targets, ports, timeout, threads, progress, stop: threading.Ev
     return found
 
 
+def patch_scapy_bpf() -> None:
+    """Scapy's BSD/macOS BPF reader (L2bpfListenSocket.extract_frames) recurses once
+    per captured frame. A large scan on loopback fills the BPF buffer with more than
+    ~1000 small frames, hits RecursionError and Scapy closes the socket. Replace it
+    with an equivalent loop. No-op where the BPF backend does not exist."""
+    try:
+        from scapy.arch.bpf import supersocket as bpf
+    except Exception:  # not a BSD/macOS build of Scapy
+        return
+    cls = bpf.L2bpfListenSocket
+    if getattr(cls, "_sentrix_iterative", False):
+        return
+
+    def extract_frames(self, bpf_buffer: bytes) -> None:
+        offset, total = 0, len(bpf_buffer)
+        while total - offset >= bpf._bpf_hdr_len:
+            hdr = bpf.bpf_hdr.from_buffer_copy(bpf_buffer, offset)
+            if hdr.bh_datalen == 0:
+                return
+            start = offset + hdr.bh_hdrlen
+            frame = bpf_buffer[start : start + hdr.bh_caplen]
+            if bpf._NANOTIME:
+                ts = hdr.bh_tstamp.tv_sec + 1e-9 * hdr.bh_tstamp.tv_nsec
+            else:
+                ts = hdr.bh_tstamp.tv_sec + 1e-6 * hdr.bh_tstamp.tv_usec
+            self.received_frames.append((self.guessed_cls, frame, ts))
+            end = cls.bpf_align(hdr.bh_hdrlen, hdr.bh_caplen)
+            if total - offset - end < 20:
+                return
+            offset += end
+
+    cls.extract_frames = extract_frames
+    cls._sentrix_iterative = True
+
+
 def _raw_scan(targets, ports, timeout, scan_type, progress) -> list[Finding]:
     from scapy.all import ICMP, IP, TCP, UDP, conf, send, sr  # slow import, root only
 
+    patch_scapy_bpf()
+    logging.getLogger("scapy").setLevel(logging.CRITICAL)  # failures surface as our own warning
     conf.verb = 0
     found: list[Finding] = []
     total = len(targets) * len(ports)
