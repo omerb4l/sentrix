@@ -1,0 +1,10 @@
+/.git/HEAD
+/.env
+/backup.zip
+/backup.sql
+/config.php.bak
+/.DS_Store
+/admin
+/phpinfo.php
+/server-status
+/wp-admin/
