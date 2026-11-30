@@ -112,3 +112,14 @@ async def test_ctrl_c_quits():
 def test_bad_config_json(tmp_path, monkeypatch):
     (tmp_path / "config.json").write_text("[]")
     assert i18n.load_lang() == "en"
+
+
+async def test_scan_panel_has_vulns_switch():
+    app = SentrixApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        app.show_panel("scan")
+        await pilot.pause()
+        sw = app.query_one("#scan-vulns")
+        assert sw.value is False
+        label = app.query_one("#scan-vulns-label")
+        assert str(label.render()) == i18n.t("scan.vulns_option", app.lang)

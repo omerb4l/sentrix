@@ -37,6 +37,7 @@ to quit.
 
 ```bash
 sentrix scan 192.168.1.0/28 --ports 1-1024
+sentrix scan scanme.nmap.org -p 22,80 --vulns
 sentrix web http://127.0.0.1:8000
 sentrix password --check-breach
 sentrix logs conn.log
@@ -67,6 +68,14 @@ modules never need root.
 
 **Network scan.** Open ports, service names, banners, and a high-severity flag on
 commonly attacked services (Telnet, FTP, SMB, RDP, Redis, MongoDB, VNC, databases).
+Product versions are read from banners and the HTTP `Server` header (OpenSSH, Apache,
+nginx, IIS, lighttpd, vsftpd, ProFTPD, Exim, MySQL, …), and each host gets an OS guess
+from the reply TTL (root) and banner hints. With `--vulns` (or the switch in the app)
+detected versions are checked against the NVD CVE database and the CISA Known Exploited
+Vulnerabilities list; vulnerable versions are flagged with their CVE count, top CVSS
+score and an update recommendation. Only product names and versions are sent, never the
+scanned addresses. Results are cached for 7 days in `~/.cache/sentrix`; set
+`NVD_API_KEY` for faster lookups.
 
 **Web checks.** Missing security headers, cookie flags, server version disclosure,
 plain HTTP, exposed files such as `/.env` and `/.git/HEAD`, and two light active

@@ -99,6 +99,7 @@ def scan(
     ports: str = typer.Option("1-1024", "--ports", "-p", help="Ports, e.g. 22,80,8000-8100."),
     scan_type: str = typer.Option("auto", "--type", "-t", help="auto, syn, connect or udp. SYN/UDP need root."),
     timeout: float = typer.Option(0.5, help="Per-port timeout in seconds."),
+    vulns: bool = typer.Option(False, "--vulns", help="Look up known vulnerabilities for detected versions (NVD + CISA KEV, needs internet)."),
     json_out: Optional[Path] = JsonOpt,
 ) -> None:
     """Scan a host or small network for open ports."""
@@ -121,7 +122,14 @@ def scan(
         task = bar.add_task("scanning", total=len(targets) * len(port_list))
         try:
             result = run_scan(
-                targets, port_list, scan_type, timeout=timeout, progress=lambda d, n: bar.update(task, completed=d, total=n)
+                targets,
+                port_list,
+                scan_type,
+                timeout=timeout,
+                progress=lambda d, n: bar.update(
+                    task, completed=d, total=n, description=t("scan.vulns_running", LANG) if vulns and d == n else "scanning"
+                ),
+                vulns=vulns,
             )
         except KeyboardInterrupt:
             console.print("interrupted")

@@ -113,15 +113,21 @@ class SentrixApp(App):
                 yield tr(Static(t("common.authorized_only", self.lang), classes="notice"), "common.authorized_only")
                 if not self.root:
                     yield tr(Static(t("scan.need_root", self.lang), classes="warning"), "scan.need_root")
-                yield self._label("scan.target")
-                yield self._input("scan-target", "scan.target_hint")
-                yield self._label("scan.ports")
-                yield self._input("scan-ports", "scan.ports", value="1-1024")
+                with Horizontal(classes="field-row"):
+                    with Vertical(classes="field-wide"):
+                        yield self._label("scan.target")
+                        yield self._input("scan-target", "scan.target_hint")
+                    with Vertical(classes="field-narrow"):
+                        yield self._label("scan.ports")
+                        yield self._input("scan-ports", "scan.ports", value="1-1024")
                 yield self._label("scan.type")
                 with RadioSet(id="scan-type"):
                     yield tr(RadioButton(t("scan.type.syn", self.lang), value=self.root, id="type-syn"), "scan.type.syn", "label")
                     yield tr(RadioButton(t("scan.type.connect", self.lang), value=not self.root, id="type-connect"), "scan.type.connect", "label")
                     yield tr(RadioButton(t("scan.type.udp", self.lang), id="type-udp"), "scan.type.udp", "label")
+                with Horizontal(classes="switch-row"):
+                    yield Switch(value=False, id="scan-vulns")
+                    yield tr(Label(t("scan.vulns_option", self.lang), id="scan-vulns-label"), "scan.vulns_option")
                 with Horizontal(classes="actions"):
                     yield self._button("scan-run", "common.run", primary=True)
                 yield ProgressBar(id="scan-progress", show_eta=False)
@@ -377,9 +383,10 @@ class SentrixApp(App):
         bar = self.query_one("#scan-progress", ProgressBar)
         bar.update(total=len(targets) * len(ports), progress=0)
         bar.display = True
-        self._start("scan", lambda: self._scan_worker(targets, ports, scan_type))
+        vulns = self.query_one("#scan-vulns", Switch).value
+        self._start("scan", lambda: self._scan_worker(targets, ports, scan_type, vulns))
 
-    def _scan_worker(self, targets: list[str], ports: list[int], scan_type: str) -> None:
+    def _scan_worker(self, targets: list[str], ports: list[int], scan_type: str, vulns: bool = False) -> None:
         from sentrix.modules.netscan import scan
 
         bar = self.query_one("#scan-progress", ProgressBar)
@@ -391,7 +398,7 @@ class SentrixApp(App):
                 last[0] = now
                 self.call_from_thread(bar.update, progress=done, total=total)
 
-        result = scan(targets, ports, scan_type, progress=progress, stop=self.stop)
+        result = scan(targets, ports, scan_type, progress=progress, stop=self.stop, vulns=vulns)
         notes = [(w, {}) for w in result.warnings]
         self.call_from_thread(setattr, bar, "display", False)
         self.call_from_thread(self._show, "scan", result.findings, notes)

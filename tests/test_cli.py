@@ -84,3 +84,8 @@ def test_json_to_bad_path():
 def test_invalid_scan_type_message():
     r = runner.invoke(app, ["scan", "127.0.0.1", "--type", "foo"])
     assert r.exit_code == 2 and "Invalid target" not in r.output
+
+
+def test_scan_help_lists_vulns():
+    out = runner.invoke(app, ["scan", "--help"]).output
+    assert "--vulns" in out

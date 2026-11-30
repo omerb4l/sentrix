@@ -89,6 +89,19 @@ Screen {
     margin-bottom: 1;
 }
 
+.field-row {
+    height: auto;
+}
+.field-wide {
+    width: 2fr;
+    height: auto;
+    margin-right: 2;
+}
+.field-narrow {
+    width: 1fr;
+    height: auto;
+}
+
 .field-label {
     color: $muted;
     height: 1;
@@ -272,7 +285,7 @@ DataTable:focus > .datatable--cursor {
 
 .detail {
     height: auto;
-    max-height: 4;
+    max-height: 6;
     color: $muted;
     padding-top: 1;
 }
