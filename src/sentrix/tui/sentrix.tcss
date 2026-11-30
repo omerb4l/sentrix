@@ -1,0 +1,285 @@
+/* Colour tokens: keep in sync with tui/theme.py */
+$bg: #0d0f12;
+$surface: #14171c;
+$line: #262b33;
+$fg: #d6dae0;
+$muted: #7d8590;
+$accent: #4fd1c5;
+$danger: #f25f5c;
+$warn: #f2a65a;
+
+Screen {
+    background: $bg;
+    color: $fg;
+}
+
+/* top bar */
+#topbar {
+    height: 1;
+    padding: 0 2;
+    background: $bg;
+}
+#brand {
+    width: auto;
+    color: $accent;
+    text-style: bold;
+}
+#subtitle {
+    width: 1fr;
+    color: $muted;
+    padding-left: 2;
+}
+#lang-toggle {
+    width: auto;
+    color: $muted;
+}
+#lang-toggle:hover {
+    color: $fg;
+}
+
+/* body */
+#body {
+    height: 1fr;
+    border-top: solid $line;
+    border-bottom: solid $line;
+}
+
+#nav {
+    width: 24;
+    background: $bg;
+    border-right: solid $line;
+    padding: 1 0;
+}
+#nav > ListItem {
+    background: $bg;
+    color: $muted;
+    padding: 0 2;
+    height: 1;
+}
+#nav > ListItem.-highlight {
+    background: $surface;
+    color: $fg;
+}
+#nav:focus > ListItem.-highlight {
+    background: $surface;
+    color: $accent;
+}
+
+#panels {
+    width: 1fr;
+    padding: 1 2;
+}
+
+.panel {
+    height: 1fr;
+}
+
+.form {
+    height: auto;
+}
+
+.notice {
+    color: $muted;
+    height: auto;
+    margin-bottom: 1;
+}
+.warning {
+    color: $warn;
+    height: auto;
+    margin-bottom: 1;
+}
+
+.field-label {
+    color: $muted;
+    height: 1;
+    margin-top: 1;
+}
+
+Input {
+    background: $bg;
+    border: round $line;
+    color: $fg;
+    padding: 0 1;
+    height: 3;
+}
+Input:focus {
+    border: round $accent;
+    background: $bg;
+    background-tint: $bg 0%;
+}
+Input > .input--cursor {
+    background: $accent;
+    color: $bg;
+}
+Input > .input--placeholder {
+    color: $muted;
+}
+
+RadioSet {
+    background: $bg;
+    border: none;
+    layout: horizontal;
+    height: auto;
+    padding: 0;
+}
+RadioSet:focus {
+    border: none;
+}
+RadioButton {
+    background: $bg;
+    margin-right: 3;
+    padding: 0;
+}
+RadioButton > .toggle--label {
+    background: $bg;
+    color: $muted;
+}
+RadioButton.-on > .toggle--label {
+    color: $fg;
+}
+RadioSet:focus > RadioButton.-selected > .toggle--label {
+    background: $bg;
+    color: $accent;
+    text-style: underline;
+}
+RadioButton > .toggle--button {
+    background: $surface;
+    color: $surface;
+}
+RadioButton.-on > .toggle--button {
+    color: $accent;
+}
+
+.switch-row {
+    height: auto;
+    margin-top: 1;
+}
+.switch-row Label {
+    padding: 1 1;
+    color: $muted;
+}
+Switch {
+    background: $bg;
+    border: round $line;
+    height: 3;
+}
+Switch:focus {
+    border: round $accent;
+}
+Switch > .switch--slider {
+    color: $accent;
+    background: $surface;
+}
+
+.actions {
+    height: 1;
+    margin-top: 1;
+}
+Button {
+    min-width: 16;
+    width: auto;
+    height: 1;
+    padding: 0 2;
+    background: $surface;
+    color: $fg;
+    border: none;
+    margin-right: 2;
+    text-style: none;
+}
+Button:hover {
+    background: $line;
+}
+Button:focus {
+    background: $line;
+    color: $accent;
+    text-style: bold;
+}
+Button.primary {
+    background: $accent;
+    color: $bg;
+    text-style: bold;
+}
+Button.primary:hover {
+    background: $accent 85%;
+}
+Button.primary:focus {
+    background: $fg;
+    color: $bg;
+}
+Button:disabled {
+    opacity: 50%;
+}
+
+.error {
+    color: $danger;
+    height: auto;
+    margin-top: 1;
+    display: none;
+}
+
+.status {
+    color: $muted;
+    height: auto;
+    margin-top: 1;
+}
+
+ProgressBar {
+    margin-top: 1;
+    display: none;
+}
+ProgressBar Bar {
+    width: 1fr;
+}
+ProgressBar Bar > .bar--bar {
+    color: $accent;
+}
+ProgressBar Bar > .bar--complete {
+    color: $accent;
+}
+
+.strength {
+    height: auto;
+    margin-top: 1;
+}
+
+DataTable {
+    height: 1fr;
+    min-height: 5;
+    margin-top: 1;
+    background: $bg;
+    border-top: solid $line;
+    scrollbar-size-vertical: 1;
+    overflow-x: hidden;
+    scrollbar-color: $line;
+    scrollbar-color-hover: $muted;
+    scrollbar-color-active: $accent;
+    scrollbar-background: $bg;
+    scrollbar-background-hover: $bg;
+    scrollbar-background-active: $bg;
+}
+DataTable > .datatable--header {
+    background: $bg;
+    color: $muted;
+    text-style: none;
+}
+DataTable > .datatable--cursor {
+    background: $surface;
+    color: $fg;
+}
+DataTable:focus > .datatable--cursor {
+    background: $line;
+}
+
+.detail {
+    height: auto;
+    max-height: 4;
+    color: $muted;
+    padding-top: 1;
+}
+
+#statusbar {
+    height: 1;
+    padding: 0 2;
+    color: $muted;
+    background: $bg;
+}

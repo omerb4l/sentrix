@@ -157,7 +157,7 @@ def password(
     report = analyze_password(pw)
     label = t(f"pw.score.{report.score}", LANG)
     console.print(
-        t("pw.summary", LANG, label=label, entropy=report.entropy_bits, time=format_duration(report.crack_seconds, LANG))
+        f"{label} · " + t("pw.summary", LANG, entropy=report.entropy_bits, time=format_duration(report.crack_seconds, LANG))
     )
     findings = list(report.findings)
     if check_breach and pw:
