@@ -143,3 +143,111 @@ def test_bpf_extract_frames_handles_thousands_of_frames():
     sock.extract_frames(_bpf_buffer(5000))
     assert len(sock.received_frames) == 5000
     assert sock.received_frames[-1][1].startswith(b"\x02\x00\x00\x00E")
+
+
+# ---- version / OS / vulnerability enrichment ----
+import json as _json
+from pathlib import Path as _Path
+
+from sentrix.modules.vulns import VulnDB
+
+_FIX = _Path(__file__).parent / "fixtures"
+
+
+def _banner_server(banner: bytes):
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(16)
+
+    def serve():
+        while True:
+            try:
+                conn, _ = srv.accept()
+            except OSError:
+                return
+            try:
+                conn.sendall(banner)
+            except OSError:
+                pass
+            conn.close()
+
+    import threading as _t
+
+    _t.Thread(target=serve, daemon=True).start()
+    return srv
+
+
+class _Fetch:
+    def __init__(self, fail=False):
+        self.calls, self.fail = [], fail
+
+    def __call__(self, url, params, headers=None):
+        self.calls.append(url)
+        if self.fail:
+            import requests
+
+            raise requests.ConnectionError("offline")
+        name = "kev.json" if "known_exploited" in url else "nvd_openssh.json"
+        return _json.loads((_FIX / name).read_text())
+
+
+UBUNTU_SSH = b"SSH-2.0-OpenSSH_6.6.1p1 Ubuntu-2ubuntu2.13\r\n"
+
+
+@pytest.fixture
+def ssh_server():
+    srv = _banner_server(UBUNTU_SSH)
+    yield srv.getsockname()[1]
+    srv.close()
+
+
+def test_scan_reports_version_and_os(ssh_server):
+    r = scan(["127.0.0.1"], [ssh_server], "connect")
+    port = [f for f in r.findings if f.key in ("scan.port_open", "scan.risky_port")][0]
+    assert port.params["version"] == " · OpenSSH 6.6.1p1"
+    os_f = [f for f in r.findings if f.key == "scan.os_guess"]
+    assert os_f and "Ubuntu" in os_f[0].params["label"]
+
+
+def test_scan_vulns_adds_critical_finding(ssh_server, tmp_path):
+    fetch = _Fetch()
+    r = scan(["127.0.0.1"], [ssh_server], "connect", vulns=True, vulndb=VulnDB(fetch=fetch, cache_dir=tmp_path, sleep=lambda s: None))
+    v = [f for f in r.findings if f.key == "scan.vulnerable_version"]
+    assert len(v) == 1 and v[0].severity.value == "critical"
+    assert v[0].params["port"] == ssh_server
+
+
+def test_scan_vulns_offline_warns_and_keeps_ports(ssh_server, tmp_path):
+    r = scan(["127.0.0.1"], [ssh_server], "connect", vulns=True, vulndb=VulnDB(fetch=_Fetch(fail=True), cache_dir=tmp_path, sleep=lambda s: None))
+    assert "scan.vulns_unavailable" in r.warnings
+    assert any(f.params.get("port") == ssh_server for f in r.findings)
+
+
+def test_same_version_on_two_ports_queries_once(tmp_path):
+    a, b = _banner_server(UBUNTU_SSH), _banner_server(UBUNTU_SSH)
+    try:
+        fetch = _Fetch()
+        r = scan(
+            ["127.0.0.1"],
+            [a.getsockname()[1], b.getsockname()[1]],
+            "connect",
+            vulns=True,
+            vulndb=VulnDB(fetch=fetch, cache_dir=tmp_path, sleep=lambda s: None),
+        )
+        assert len([u for u in fetch.calls if "nvd.nist.gov" in u]) == 1
+        assert len([f for f in r.findings if f.key == "scan.vulnerable_version"]) == 2
+    finally:
+        a.close()
+        b.close()
+
+
+def test_vulns_off_never_fetches(ssh_server, tmp_path):
+    fetch = _Fetch()
+    scan(["127.0.0.1"], [ssh_server], "connect", vulndb=VulnDB(fetch=fetch, cache_dir=tmp_path, sleep=lambda s: None))
+    assert fetch.calls == []
+
+
+def test_no_hints_no_os_guess(listener):
+    r = scan(["127.0.0.1"], [listener], "connect")
+    assert not [f for f in r.findings if f.key == "scan.os_guess"]

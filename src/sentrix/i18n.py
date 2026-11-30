@@ -65,9 +65,17 @@ EN: dict[str, str] = {
     "scan.need_root": "SYN and UDP scans need root. Falling back to TCP connect. Run with sudo for advanced scans.",
     "scan.raw_failed": "Raw packet scan failed on this system. Fell back to TCP connect.",
     "scan.progress": "Scanned {done}/{total}",
-    "scan.port_open.title": "Open port {port}/{proto} ({service})",
+    "scan.port_open.title": "Open port {port}/{proto} ({service}){version}",
     "scan.port_open.detail": "Service responded. {banner}",
-    "scan.risky_port.title": "Risky service exposed: {port}/{proto} ({service})",
+    "scan.risky_port.title": "Risky service exposed: {port}/{proto} ({service}){version}",
+    "scan.os_guess.title": "OS guess: {label}",
+    "scan.os_guess.detail": "Evidence: {evidence}. This is an estimate; TTL values and banners can be changed.",
+    "scan.vulnerable_version.title": "{product} has {count} known vulnerabilities (max CVSS {max})",
+    "scan.vulnerable_version.detail": "Port {port}/{proto}. Top: {top}. {kev_text}Risky: update to a supported version.",
+    "scan.kev_text": "Actively exploited in the wild: {kev}. ",
+    "scan.vulns_unavailable": "Vulnerability lookup unavailable (no internet or the database did not answer). Scan results are still shown.",
+    "scan.vulns_option": "Look up known vulnerabilities (needs internet)",
+    "scan.vulns_running": "Looking up known vulnerabilities…",
     "scan.risky_port.detail": "This service is a frequent attack target. Close it or restrict access with a firewall. {banner}",
     # web
     "web.url": "URL",
@@ -195,9 +203,17 @@ TR: dict[str, str] = {
     "scan.need_root": "SYN ve UDP taraması root ister. TCP connect ile devam ediliyor. Gelişmiş tarama için sudo ile çalıştırın.",
     "scan.raw_failed": "Ham paket taraması bu sistemde çalışmadı. TCP connect ile devam edildi.",
     "scan.progress": "Taranan {done}/{total}",
-    "scan.port_open.title": "Açık port {port}/{proto} ({service})",
+    "scan.port_open.title": "Açık port {port}/{proto} ({service}){version}",
     "scan.port_open.detail": "Servis yanıt verdi. {banner}",
-    "scan.risky_port.title": "Riskli servis açık: {port}/{proto} ({service})",
+    "scan.risky_port.title": "Riskli servis açık: {port}/{proto} ({service}){version}",
+    "scan.os_guess.title": "İşletim sistemi tahmini: {label}",
+    "scan.os_guess.detail": "Kanıt: {evidence}. Bu bir tahmindir; TTL ve banner bilgileri değiştirilebilir.",
+    "scan.vulnerable_version.title": "{product} sürümünde {count} bilinen açık (en yüksek CVSS {max})",
+    "scan.vulnerable_version.detail": "Port {port}/{proto}. Öne çıkanlar: {top}. {kev_text}Riskli: desteklenen bir sürüme güncelleyin.",
+    "scan.kev_text": "Gerçek saldırılarda aktif olarak kullanılıyor: {kev}. ",
+    "scan.vulns_unavailable": "Zafiyet sorgusu yapılamadı (internet yok veya veritabanı yanıt vermedi). Tarama sonuçları yine de gösteriliyor.",
+    "scan.vulns_option": "Bilinen zafiyetleri ara (internet gerekir)",
+    "scan.vulns_running": "Bilinen zafiyetler aranıyor…",
     "scan.risky_port.detail": "Bu servis sık saldırı hedefidir. Kapatın veya güvenlik duvarıyla erişimi kısıtlayın. {banner}",
     "web.url": "Adres",
     "web.url_hint": "ör. http://127.0.0.1:8000",
@@ -287,7 +303,10 @@ def t(key: str, lang: str = "en", **params: Any) -> str:
 
 
 def render(f: Finding, lang: str = "en") -> tuple[str, str]:
-    return t(f"{f.key}.title", lang, **f.params), t(f"{f.key}.detail", lang, **f.params)
+    params = dict(f.params)
+    if f.key == "scan.vulnerable_version":
+        params["kev_text"] = t("scan.kev_text", lang, kev=params["kev"]) + " " if params.get("kev") else ""
+    return t(f"{f.key}.title", lang, **params), t(f"{f.key}.detail", lang, **params)
 
 
 def _config_path() -> Path:

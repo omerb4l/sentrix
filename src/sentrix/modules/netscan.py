@@ -13,6 +13,7 @@ from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 
+from sentrix.modules.fingerprint import ServiceVersion, grab_banner, guess_os, parse_banner
 from sentrix.report import Finding, Severity, sort_findings
 
 RISKY_PORTS = {21, 23, 445, 3389, 6379, 27017, 5900, 1433, 3306, 9200}
@@ -98,6 +99,8 @@ def _finding(host: str, port: int, proto: str, banner: str) -> Finding:
         "proto": proto,
         "service": _service(port, proto),
         "banner": f"Banner: {banner}" if banner else "",
+        "raw_banner": banner,
+        "version": "",
     }
     if port in RISKY_PORTS:
         return Finding(Severity.HIGH, "scan.risky_port", host, params)
@@ -198,7 +201,7 @@ def patch_scapy_bpf() -> None:
     cls._sentrix_iterative = True
 
 
-def _raw_scan(targets, ports, timeout, scan_type, progress) -> list[Finding]:
+def _raw_scan(targets, ports, timeout, scan_type, progress, ttls: dict[str, list[int]] | None = None) -> list[Finding]:
     from scapy.all import ICMP, IP, TCP, UDP, conf, send, sr  # slow import, root only
 
     patch_scapy_bpf()
@@ -211,6 +214,8 @@ def _raw_scan(targets, ports, timeout, scan_type, progress) -> list[Finding]:
         if scan_type == "syn":
             ans, _ = sr(IP(dst=host) / TCP(dport=ports, flags="S"), timeout=max(1.0, timeout * 4), retry=1)
             for sent, recv in ans:
+                if ttls is not None and recv.haslayer(IP):
+                    ttls.setdefault(host, []).append(int(recv[IP].ttl))
                 if recv.haslayer(TCP) and (int(recv[TCP].flags) & 0x12) == 0x12:
                     found.append(_finding(host, sent[TCP].dport, "tcp", ""))
                     send(IP(dst=host) / TCP(dport=sent[TCP].dport, sport=sent[TCP].sport, flags="R"))
@@ -225,6 +230,66 @@ def _raw_scan(targets, ports, timeout, scan_type, progress) -> list[Finding]:
     return found
 
 
+def _enrich(
+    findings: list[Finding],
+    ttls: dict[str, list[int]],
+    warnings: list[str],
+    vulns: bool,
+    vulndb,
+    stop: threading.Event | None,
+) -> list[Finding]:
+    """Add product/version to open TCP ports, an OS guess per host and, when asked,
+    known-vulnerability findings. Never raises because of the network."""
+    tcp = [f for f in findings if f.params.get("proto") == "tcp"]
+
+    def banner_for(f: Finding) -> str:
+        if stop is not None and stop.is_set():
+            return ""
+        return f.params.get("raw_banner") or grab_banner(f.target, f.params["port"], timeout=1.0)
+
+    with ThreadPoolExecutor(max_workers=max(1, min(20, len(tcp)))) as pool:
+        banners = list(pool.map(banner_for, tcp))
+
+    versions: list[tuple[Finding, ServiceVersion]] = []
+    hints: dict[str, list[str]] = {}
+    for f, banner in zip(tcp, banners):
+        if banner and not f.params.get("raw_banner"):
+            f.params["raw_banner"] = banner
+            f.params["banner"] = f"Banner: {banner[:60]}"
+        sv = parse_banner(banner)
+        if sv is None:
+            continue
+        f.params["version"] = f" · {sv.label}"
+        versions.append((f, sv))
+        if sv.os_hint:
+            hints.setdefault(f.target, []).append(sv.os_hint)
+
+    extra: list[Finding] = []
+    for host in sorted({f.target for f in findings} | set(ttls)):
+        guess = guess_os(ttls.get(host, []), hints.get(host, []))
+        if guess:
+            extra.append(Finding(Severity.INFO, "scan.os_guess", host, {"label": guess[0], "evidence": guess[1]}))
+
+    if vulns:
+        from sentrix.modules.vulns import VulnDB, VulnLookupError, vuln_finding
+
+        db = vulndb or VulnDB()
+        reports = {}
+        for f, sv in versions:
+            if sv.cpe is None or (stop is not None and stop.is_set()):
+                continue
+            if sv.cpe not in reports:
+                try:
+                    reports[sv.cpe] = db.lookup(sv.cpe)
+                except VulnLookupError:
+                    warnings.append("scan.vulns_unavailable")
+                    break
+            vf = vuln_finding(f.target, f.params["port"], f.params["proto"], sv, reports[sv.cpe])
+            if vf:
+                extra.append(vf)
+    return findings + extra
+
+
 def scan(
     targets: list[str],
     ports: list[int],
@@ -233,8 +298,11 @@ def scan(
     threads: int = 200,
     progress: Progress | None = None,
     stop: threading.Event | None = None,
+    vulns: bool = False,
+    vulndb=None,
 ) -> ScanResult:
     warnings: list[str] = []
+    ttls: dict[str, list[int]] = {}
     if scan_type == "auto":
         scan_type = "syn" if is_root() else "connect"
     if scan_type in ("syn", "udp") and not is_root():
@@ -243,7 +311,7 @@ def scan(
     findings: list[Finding] = []
     if scan_type != "connect":
         try:
-            findings = _raw_scan(targets, ports, timeout, scan_type, progress)
+            findings = _raw_scan(targets, ports, timeout, scan_type, progress, ttls)
         except Exception:  # raw sockets can fail (no BPF access, loopback quirks): degrade, don't crash
             warnings.append("scan.raw_failed")
             scan_type = "connect"
@@ -254,4 +322,5 @@ def scan(
     if scan_type == "connect":
         findings = _connect_scan(targets, ports, timeout, threads, progress, stop)
     findings.sort(key=lambda f: (f.target, f.params["port"]))
+    findings = _enrich(findings, ttls, warnings, vulns, vulndb, stop)
     return ScanResult(sort_findings(findings), scan_type, warnings)
