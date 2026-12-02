@@ -13,7 +13,7 @@ from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 
-from sentrix.modules.fingerprint import ServiceVersion, grab_banner, guess_os, os_hint, parse_banner
+from sentrix.modules.fingerprint import ServiceVersion, clean_banner, grab_banner, guess_os, os_hint, parse_banner
 from sentrix.report import Finding, Severity, sort_findings
 
 MAX_BANNER_GRABS = 100  # extra banner reads after a scan; protects accept-all firewalls and huge scans
@@ -109,9 +109,7 @@ def _finding(host: str, port: int, proto: str, banner: str) -> Finding:
 
 
 def _clean_banner(data: bytes) -> str:
-    text = data.decode("utf-8", "replace")
-    text = "".join(c if c.isprintable() else " " for c in text)
-    return " ".join(text.split())[:256]
+    return clean_banner(data, 256)
 
 
 def _connect_one(host: str, port: int, timeout: float) -> tuple[bool, str]:

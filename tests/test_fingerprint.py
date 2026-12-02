@@ -96,3 +96,18 @@ def test_mariadb_is_not_reported_as_mysql():
     sv = parse_banner("J 5.5.5-10.3.29-MariaDB-0ubuntu0.20.04.1 mysql_native_password")
     assert sv.product == "MariaDB" and sv.version == "10.3.29"
     assert sv.cpe == "cpe:2.3:a:mariadb:mariadb:10.3.29"
+
+
+def test_grab_banner_binary_greeting_is_empty():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen()
+
+    def serve():
+        conn, _ = s.accept()
+        conn.sendall(bytes(range(128, 200)))
+        conn.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    assert grab_banner("127.0.0.1", s.getsockname()[1]) == ""
+    s.close()

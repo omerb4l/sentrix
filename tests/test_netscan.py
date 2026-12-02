@@ -309,3 +309,9 @@ def test_banner_pass_is_capped_and_stoppable(monkeypatch):
     stop.set()
     netscan._enrich(fs, {}, [], False, None, stop)
     assert calls == []
+
+
+def test_binary_banner_is_not_shown_as_garbage():
+    assert netscan._clean_banner(b"\x80\xff\x01\xfe\x90\x8a\xa0abc\xc3\x28") == ""
+    assert netscan._clean_banner(b"SSH-2.0-OpenSSH_9.0\r\n") == "SSH-2.0-OpenSSH_9.0"
+    assert "�" not in netscan._clean_banner(b"hello \xff world")

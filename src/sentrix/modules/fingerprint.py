@@ -76,9 +76,20 @@ def parse_banner(banner: str) -> ServiceVersion | None:
     return None
 
 
-def _clean(data: bytes) -> str:
+def clean_banner(data: bytes, limit: int = 256) -> str:
+    """Printable text from a service greeting. Mostly-binary data (a protocol handshake,
+    not a text banner) returns "" instead of a row of replacement characters."""
+    if not data:
+        return ""
+    texty = sum(1 for b in data if 32 <= b < 127 or b in (9, 10, 13))
+    if texty / len(data) < 0.6:
+        return ""
     text = data.decode("utf-8", "replace")
-    return " ".join("".join(c if c.isprintable() else " " for c in text).split())[:200]
+    text = "".join(c if c.isprintable() and c != "\ufffd" else " " for c in text)
+    return " ".join(text.split())[:limit]
+
+
+_clean = clean_banner
 
 
 def _http_server_header(sock: socket.socket, host: str) -> str:
